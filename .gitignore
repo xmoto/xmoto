@@ -45,9 +45,10 @@ install_manifest.txt
 compile_commands.json
 CTestTestfile.cmake
 
-## Build
+## Build and cache files
 
 /[Bb]uild*/
+.cache/
 
 ## Nix
 
