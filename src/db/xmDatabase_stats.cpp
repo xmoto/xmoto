@@ -46,7 +46,7 @@ void xmDatabase::updateDB_stats(XmDatabaseUpdateInterface *i_interface) {
   if (v_xmlElt != NULL) {
     /* Start eating the XML */
     try {
-      simpleSql("BEGIN TRANSACTION;");
+      beginSavepoint();
 
       /* Get players */
       for (xmlNodePtr pSubElem = XMLDocument::subElement(v_xmlElt, "player");
@@ -137,9 +137,9 @@ void xmDatabase::updateDB_stats(XmDatabaseUpdateInterface *i_interface) {
         }
       }
 
-      simpleSql("COMMIT;");
+      releaseSavepoint();
     } catch (Exception &e) {
-      simpleSql("ROLLBACK;");
+      rollbackSavepoint();
       throw e;
     }
   }

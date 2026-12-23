@@ -80,11 +80,11 @@ void xmDatabase::config_setValue(const std::string &i_id_profile,
 }
 
 void xmDatabase::config_setValue_begin() {
-  simpleSql("BEGIN TRANSACTION;");
+  beginSavepoint();
 }
 
 void xmDatabase::config_setValue_end() {
-  simpleSql("COMMIT;");
+  releaseSavepoint();
 }
 
 std::string xmDatabase::config_getString(const std::string &i_id_profile,

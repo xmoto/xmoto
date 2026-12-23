@@ -54,7 +54,7 @@ void xmDatabase::updateDB_profiles(XmDatabaseUpdateInterface *i_interface) {
   }
 
   try {
-    simpleSql("BEGIN TRANSACTION;");
+    beginSavepoint();
 
     /* Read number of player profiles */
     v_nNumPlayerProfiles = XMFS::readInt_LE(pfh);
@@ -97,9 +97,9 @@ void xmDatabase::updateDB_profiles(XmDatabaseUpdateInterface *i_interface) {
         }
       }
     }
-    simpleSql("COMMIT;");
+    releaseSavepoint();
   } catch (Exception &e) {
-    simpleSql("ROLLBACK;");
+    rollbackSavepoint();
     throw e;
   }
 
