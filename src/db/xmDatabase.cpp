@@ -441,7 +441,14 @@ int xmDatabase::getXmDbVersion() {
 
   if (nrow != 1) {
     sqlite3_free_table(v_result);
-    throw Exception("Unable to get xmDb version: " + v_errMsg);
+
+    // preInitForProfileLoading() creates xm_parameters before the version is
+    // set. If the game stops in between, the upgrade from version 0 is never
+    // run. stats_profiles is the first table the upgrade creates.
+    if (nrow == 0 && !doesTableExists("stats_profiles")) {
+      return 0;
+    }
+    throw Exception("Unable to get xmDb version: xmdb_version is missing");
   }
   v_version = atoi(v_result[1]);
   sqlite3_free_table(v_result);
