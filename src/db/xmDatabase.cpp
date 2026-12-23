@@ -184,7 +184,21 @@ bool xmDatabase::init(const std::string &i_dbFileUTF8,
       setXmParameterKey("requireUpdateAfterInit", "1");
     }
 
-    upgradeXmDbToVersion(m_openingVersion, i_profile, i_interface);
+    // Upgrade in a single transaction so it can be run again if interrupted
+    try {
+      simpleSql("BEGIN TRANSACTION;");
+      upgradeXmDbToVersion(m_openingVersion, i_profile, i_interface);
+      simpleSql("COMMIT;");
+    } catch (Exception &e) {
+      // Closing rolls back the transaction, and prevents the config from being saved on exit
+      sqlite3_close(m_db);
+      m_db = nullptr;
+      throw;
+    }
+
+    // The config must only be saved if the db has been upgraded successfully,
+    // as the db upgrade process is allowed to modify the in-memory UserConfig
+    GameApp::instance()->getUserConfig()->saveFile();
   }
 
   std::string v_oldGameDataDir = getXmDbGameDataDir();
@@ -441,7 +455,14 @@ int xmDatabase::getXmDbVersion() {
 
   if (nrow != 1) {
     sqlite3_free_table(v_result);
-    throw Exception("Unable to get xmDb version: " + v_errMsg);
+
+    // preInitForProfileLoading() creates xm_parameters before the version is
+    // set. If the game stops in between, the upgrade from version 0 is never
+    // run. stats_profiles is the first table the upgrade creates.
+    if (nrow == 0 && !doesTableExists("stats_profiles")) {
+      return 0;
+    }
+    throw Exception("Unable to get xmDb version: xmdb_version is missing");
   }
   v_version = atoi(v_result[1]);
   sqlite3_free_table(v_result);
@@ -455,6 +476,14 @@ void xmDatabase::updateXmDbVersion(int i_newVersion,
   std::string v_errMsg;
 
   v_newVersion << i_newVersion;
+
+  // Autocommit is off during a transaction. If it's on, an earlier error caused
+  // SQLite to roll back the upgrade transaction. Stop here, otherwise the
+  // remaining steps would be committed one by one.
+  // https://www.sqlite.org/c3ref/get_autocommit.html
+  if (sqlite3_get_autocommit(m_db)) {
+    throw Exception("The upgrade transaction was rolled back");
+  }
 
   simpleSql("UPDATE xm_parameters SET value=" + v_newVersion.str() +
             " WHERE param=\"xmdb_version\";");
@@ -548,16 +577,14 @@ void xmDatabase::upgradeXmDbToVersion(int i_fromVersion,
                   "id_profile, id_level, nbPlayed, nbDied, nbCompleted, "
                   "nbRestarted, playedTime,"
                   "PRIMARY KEY(id_profile, id_level));");
+        try {
+          updateDB_stats(i_interface);
+        } catch (Exception &e) {
+          LogError(std::string("updateDB_stats() failed: " + e.getMsg()).c_str());
+        }
         updateXmDbVersion(2, i_interface);
       } catch (Exception &e) {
         throw Exception("Unable to update xmDb from 1: " + e.getMsg());
-      }
-
-      try {
-        updateDB_stats(i_interface);
-      } catch (Exception &e) {
-        LogError(
-          std::string("Oups, updateDB_stats() failed: " + e.getMsg()).c_str());
       }
 
     case 2:
@@ -581,8 +608,7 @@ void xmDatabase::upgradeXmDbToVersion(int i_fromVersion,
           updateDB_favorite(i_profile, i_interface);
         } catch (Exception &e) {
           LogError(
-            std::string("Oups, updateDB_favorite() failed: " + e.getMsg())
-              .c_str());
+            std::string("updateDB_favorite() failed: " + e.getMsg()).c_str());
         }
         updateXmDbVersion(4, i_interface);
       } catch (Exception &e) {
@@ -599,8 +625,7 @@ void xmDatabase::upgradeXmDbToVersion(int i_fromVersion,
           updateDB_profiles(i_interface);
         } catch (Exception &e) {
           LogError(
-            std::string("Oups, updateDB_profiles() failed: " + e.getMsg())
-              .c_str());
+            std::string("updateDB_profiles() failed: " + e.getMsg()).c_str());
         }
         updateXmDbVersion(5, i_interface);
       } catch (Exception &e) {
@@ -972,7 +997,7 @@ void xmDatabase::upgradeXmDbToVersion(int i_fromVersion,
         try {
           std::string v_id_level, v_packname, v_packnum;
 
-          simpleSql("BEGIN TRANSACTION;");
+          beginSavepoint();
 
           v_result = readDB(std::string("SELECT id_level, packname, packnum "
                                         "FROM levels WHERE packname <> '';"),
@@ -993,11 +1018,11 @@ void xmDatabase::upgradeXmDbToVersion(int i_fromVersion,
           // remove information for the table levels
           simpleSql("UPDATE levels SET packname='', packnum='';");
 
-          simpleSql("COMMIT;");
+          releaseSavepoint();
 
         } catch (Exception &e) {
           /* ok, the player will have to update weblevels via internet */
-          simpleSql("COMMIT;"); // anyway, commit what can be commited
+          releaseSavepoint(); // anyway, commit what can be commited
         }
 
         updateXmDbVersion(35, i_interface);
@@ -1044,11 +1069,10 @@ void xmDatabase::upgradeXmDbToVersion(int i_fromVersion,
           }
 
           XMSession::instance("file")->loadConfig(userConfig, false);
-          userConfig->saveFile();
         }
 
         try { // Update db
-          simpleSql("BEGIN TRANSACTION;");
+          beginSavepoint();
 
           using StringPair = std::pair<std::string, std::string>;
 
@@ -1079,9 +1103,9 @@ void xmDatabase::upgradeXmDbToVersion(int i_fromVersion,
                     "'" LEGACY_GAMES_DOMAIN "', '" GAMES_DOMAIN
                     "') WHERE key = 'ClientServerName'");
 
-          simpleSql("COMMIT;");
+          releaseSavepoint();
         } catch (Exception &e) {
-          simpleSql("ROLLBACK;");
+          rollbackSavepoint();
           throw e;
         }
 
@@ -1131,6 +1155,19 @@ void xmDatabase::simpleSql(const std::string &i_sql) {
     LogInfo(std::string("simpleSql failed on running : " + i_sql).c_str());
     throw Exception(v_errMsg);
   }
+}
+
+void xmDatabase::beginSavepoint() {
+  simpleSql("SAVEPOINT xm_savepoint;");
+}
+
+void xmDatabase::releaseSavepoint() {
+  simpleSql("RELEASE xm_savepoint;");
+}
+
+void xmDatabase::rollbackSavepoint() {
+  simpleSql("ROLLBACK TO xm_savepoint;");
+  simpleSql("RELEASE xm_savepoint;");
 }
 
 void xmDatabase::debugResult(char **i_result, int ncolumn, unsigned int nrow) {

@@ -135,7 +135,7 @@ void xmDatabase::updateDB_favorite(const std::string &i_profile,
   }
 
   try {
-    simpleSql("BEGIN TRANSACTION;");
+    beginSavepoint();
 
     for (xmlNodePtr pSubElem = XMLDocument::subElement(v_xmlElt, "level");
          pSubElem != NULL;
@@ -149,9 +149,9 @@ void xmDatabase::updateDB_favorite(const std::string &i_profile,
                   protectString(v_levelId) + "\");");
       }
     }
-    simpleSql("COMMIT;");
+    releaseSavepoint();
   } catch (Exception &e) {
-    simpleSql("ROLLBACK;");
+    rollbackSavepoint();
   }
 }
 

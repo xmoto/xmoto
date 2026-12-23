@@ -352,6 +352,10 @@ private:
   /* i_sql must be of form select count() from */
   bool checkKey(const std::string &i_sql);
   void simpleSql(const std::string &i_sql);
+
+  void beginSavepoint();
+  void releaseSavepoint();
+  void rollbackSavepoint();
   bool doesTableExists(const std::string &i_table);
 
   /* conversion of old files */
